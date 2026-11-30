@@ -111,3 +111,20 @@ model SharedWord {
   @@index([recipientId, createdAt])
   @@index([senderId, createdAt])
 }
+
+// Shared generated suggestions, independent of users' saved words and edits.
+model AiAssistCache {
+  normalizedWord String
+  version        Int
+  response       Json?
+  provider       String?
+  model          String?
+  expiresAt      DateTime?
+  leaseToken     String?
+  leaseUntil     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@id([normalizedWord, version])
+  @@index([expiresAt])
+}

@@ -73,12 +73,12 @@ export default function Home() {
       });
     }
     if (shouldFetchInbox) {
-      getInbox().then(({ inbox: items, unread }) => {
+      getInbox().then(({ inbox: items, unread, total }) => {
         if (!alive) return;
         const nextInbox = items || [];
         setInbox(nextInbox);
         setInboxUnread(unread || 0);
-        setCachedInbox(userId, nextInbox);
+        setCachedInbox(userId, nextInbox, total);
       });
     }
     return () => { alive = false; };

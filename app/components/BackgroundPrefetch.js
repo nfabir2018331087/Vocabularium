@@ -48,8 +48,8 @@ export default function BackgroundPrefetch() {
     }
 
     if (needsInbox) {
-      getInbox().then(({ inbox }) => {
-        if (inbox) setCachedInbox(userId, inbox);
+      getInbox().then(({ inbox, total }) => {
+        if (inbox) setCachedInbox(userId, inbox, total);
       }).catch(() => {});
     }
 

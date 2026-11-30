@@ -31,3 +31,39 @@ npm run dev
 ```
 
 Requires a `.env` with `DATABASE_URL`, `DIRECT_URL`, your Supabase project keys, and your Gemini/Groq API keys.
+
+## AI Assist cache
+
+Dictionary Lookup and AI Assist remain independent buttons. Only AI Assist uses
+the shared PostgreSQL `AiAssistCache` table. Signed-in users reuse validated AI
+suggestions for the same normalized word for 90 days. Personal saved words and
+edits never update the shared cache. Failures and not-found responses are not
+cached. A 60-second database lease coordinates concurrent requests across server
+instances; callers wait up to 20 seconds before receiving a retry message.
+Cache database failures fall back to uncached generation.
+
+Set `GEMINI_MODEL=gemini-3.5-flash-lite` (also the default) and retain
+`GROQ_API_KEY` for fallback. Before running the updated application against a
+database, apply the migration and generate its Prisma client:
+
+```bash
+npx prisma migrate deploy
+npx prisma generate
+```
+
+For Vercel, update `GEMINI_MODEL` in the project's environment settings and
+redeploy. The build generates the Prisma client but does not apply migrations.
+Restart an existing development server after client generation so its cached
+Prisma instance includes the new model. No additional API or cache service is
+required. Keep the cache table accessible only to the server's database role;
+the migration enables row-level security without public client policies.
+
+To invalidate one bad result, delete its row in `AiAssistCache` using the
+database dashboard. To invalidate all results after changing the AI Assist
+prompt or response contract, increment `ASSIST_VERSION` in
+`lib/ai-assist-cache.js`. Model/provider metadata is recorded for diagnosis;
+switching providers does not automatically invalidate otherwise reusable
+answers. Expired entries are refreshed on demand, without a scheduled job.
+Caching validates structure and word matching, not factual accuracy.
+
+Run cache behavior tests with `node --test tests/ai-assist-cache.test.mjs`.

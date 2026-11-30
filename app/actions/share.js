@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import prisma from "../../lib/prisma";
 import { getAuthenticatedUserId, getAuthenticatedUserIdWithSync } from "../../lib/auth-helpers";
+import { readInboxPage, rejectInboxWords, saveInboxWords } from "../../lib/inbox-bulk";
 
 const MAX_INBOX = 200;
 
@@ -57,7 +58,7 @@ export async function getInbox() {
   try {
     const inbox = await prisma.sharedWord.findMany({
       where: { recipientId: userId },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: MAX_INBOX,
       select: {
         id: true,
@@ -79,7 +80,8 @@ export async function getInbox() {
       },
     });
     const unread = inbox.filter((i) => i.isNew).length;
-    return { inbox, unread };
+    const total = await prisma.sharedWord.count({ where: { recipientId: userId } });
+    return { inbox, unread, total };
   } catch (err) {
     console.error("Failed to load inbox:", err);
     return { inbox: [], unread: 0 };
@@ -107,33 +109,70 @@ export async function acceptSharedWord(id) {
   if (!userId) return { error: "Not authenticated" };
 
   try {
-    const shared = await prisma.sharedWord.findFirst({
-      where: { id, recipientId: userId },
-    });
-    if (!shared) return { error: "Shared word not found" };
-
-    await prisma.$transaction([
-      prisma.word.create({
-        data: {
-          word: shared.word,
-          meaningEn: shared.meaningEn,
-          meaningBn: shared.meaningBn,
-          partOfSpeech: shared.partOfSpeech,
-          explanation: shared.explanation,
-          examples: shared.examples,
-          tags: shared.tags,
-          userId,
-        },
-      }),
-      prisma.sharedWord.delete({ where: { id: shared.id } }),
-    ]);
+    if (typeof id !== "string" || !id) return { error: "Invalid shared word" };
+    const result = await saveInboxWords(prisma, userId, { id });
+    if (result.error) return result;
 
     revalidatePath("/");
     revalidatePath("/words");
-    return { success: true };
+    revalidatePath("/inbox");
+    return result;
   } catch (err) {
     console.error("Failed to accept shared word:", err);
     return { error: "Failed to save shared word." };
+  }
+}
+
+export async function getInboxPage({ page = 1 } = {}) {
+  const userId = await getAuthenticatedUserId();
+  if (!userId) return { error: "Not authenticated", inbox: [], total: 0, page: 1 };
+  try {
+    return await readInboxPage(prisma, userId, page);
+  } catch (error) {
+    console.error("Failed to load inbox page:", error);
+    return { error: "Failed to load inbox. Please try again.", inbox: [], total: 0, page: 1 };
+  }
+}
+
+// The confirmation timestamp bounds the operation across every page. Shares
+// arriving after the dialog opens are left for the next review.
+function confirmationDate(value) {
+  if (typeof value !== "string") return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return new Date(Math.min(date.getTime(), Date.now()));
+}
+
+export async function acceptAllSharedWords(before) {
+  const userId = await getAuthenticatedUserIdWithSync();
+  if (!userId) return { error: "Not authenticated" };
+  const cutoff = confirmationDate(before);
+  if (!cutoff) return { error: "Please confirm the action again." };
+  try {
+    const result = await saveInboxWords(prisma, userId, { before: cutoff });
+    revalidatePath("/");
+    revalidatePath("/words");
+    revalidatePath("/inbox");
+    return result;
+  } catch (error) {
+    console.error("Failed to save inbox:", error);
+    return { error: "Failed to save shared words. Please try again." };
+  }
+}
+
+export async function rejectAllSharedWords(before) {
+  const userId = await getAuthenticatedUserIdWithSync();
+  if (!userId) return { error: "Not authenticated" };
+  const cutoff = confirmationDate(before);
+  if (!cutoff) return { error: "Please confirm the action again." };
+  try {
+    const result = await rejectInboxWords(prisma, userId, cutoff);
+    revalidatePath("/");
+    revalidatePath("/inbox");
+    return result;
+  } catch (error) {
+    console.error("Failed to reject inbox:", error);
+    return { error: "Failed to reject shared words. Please try again." };
   }
 }
 
